@@ -700,6 +700,7 @@ menu[role="tablist"] button[aria-selected="true"] {
 
 .wl-name {
   display: block;
+  margin: 0 0 6px;
   padding: 0;
   border: 0;
   background: none;
@@ -711,9 +712,93 @@ menu[role="tablist"] button[aria-selected="true"] {
   text-shadow: 0 1px 1px rgba(0, 0, 0, 0.35);
 }
 
-.wl-sub {
-  margin: 2px 0 6px;
-  font-size: 11px;
+/* Log-on is two steps: pick the user, and only then the password box. */
+#welcome.is-select .wl-password {
+  display: none;
+}
+
+#welcome.is-select .wl-user {
+  cursor: pointer;
+}
+
+#welcome.is-select .wl-name:hover {
+  text-decoration: underline;
+}
+
+#welcome.is-select .wl-user:hover .wl-tile {
+  border-color: #ffd66e;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 0 12px rgba(255, 214, 110, 0.55);
+}
+
+#welcome .wl-hint-pass {
+  display: none;
+}
+
+#welcome.is-select .wl-hint-pick {
+  display: inline;
+}
+
+#welcome.is-select .wl-hint-pass {
+  display: none;
+}
+
+#welcome:not(.is-select) .wl-hint-pick {
+  display: none;
+}
+
+#welcome:not(.is-select) .wl-hint-pass {
+  display: inline;
+}
+
+/* An empty box goes nowhere; it says so by shaking. */
+.wl-password.is-nudge input {
+  animation: wl-nudge 400ms ease;
+}
+
+@keyframes wl-nudge {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-5px);
+  }
+  50% {
+    transform: translateX(5px);
+  }
+  75% {
+    transform: translateX(-2px);
+  }
+}
+
+.wl-back {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid #2a4f8f;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #9dc0f5 0%, #4d7ce0 58%, #2f5cb8 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  cursor: pointer;
+}
+
+.wl-back::after {
+  content: "";
+  position: absolute;
+  left: 9px;
+  top: 9px;
+  width: 6px;
+  height: 6px;
+  border-bottom: 2px solid #fff;
+  border-left: 2px solid #fff;
+  transform: rotate(45deg);
+}
+
+.wl-back:hover {
+  filter: brightness(1.08);
 }
 
 .wl-password {

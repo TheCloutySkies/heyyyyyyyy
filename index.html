@@ -121,30 +121,30 @@
   <link rel="stylesheet" href="clouty-prefs.css?v=2" />
   <link rel="stylesheet" href="xp-desktop.css?v=5" />
   <link rel="stylesheet" href="xp-datetime.css?v=3" />
-  <link rel="stylesheet" href="luna.css?v=4" />
+  <link rel="stylesheet" href="luna.css?v=8" />
 </head>
 <body>
   <div id="wallpaper" class="blur-target"></div>
   <h1 class="retro-welcome">Welcome to Cloutyskies<span id="maze-dot">.</span>org</h1>
 
-  <div id="welcome" role="dialog" aria-modal="true" aria-labelledby="wl-wordmark">
+  <div id="welcome" class="is-select" role="dialog" aria-modal="true" aria-labelledby="wl-wordmark">
     <div class="wl-top"></div>
     <div class="wl-body">
       <div class="wl-left">
         <div class="wl-brand">
           <div class="wl-flag" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-          <p class="wl-microsoft">Microsoft</p>
-          <p class="wl-wordmark" id="wl-wordmark">Windows<span>xp</span></p>
+          <p class="wl-microsoft">Microslop</p>
+          <p class="wl-wordmark" id="wl-wordmark">CloutOS<span> XP</span></p>
         </div>
-        <p class="wl-hint">To begin, click your user name</p>
+        <p class="wl-hint"><span class="wl-hint-pick">To begin, click your user name</span><span class="wl-hint-pass">Type your password</span></p>
       </div>
       <div class="wl-right">
         <div class="wl-user">
           <span class="wl-tile" aria-hidden="true"></span>
           <div class="wl-usertext">
             <button type="button" class="wl-name" id="wl-name">Administrator</button>
-            <p class="wl-sub">Type your password</p>
             <div class="wl-password">
+              <button type="button" class="wl-back" id="wl-back" aria-label="Back to the user list"></button>
               <input id="wl-password" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" aria-label="Password" />
               <button type="button" class="wl-go" id="wl-go" aria-label="Log on"></button>
             </div>
@@ -555,7 +555,11 @@
       if (!welcome) return;
       var password = document.getElementById("wl-password");
       var go = document.getElementById("wl-go");
+      var back = document.getElementById("wl-back");
       var nameButton = document.getElementById("wl-name");
+      var userRow = welcome.querySelector(".wl-user");
+      var pwBox = welcome.querySelector(".wl-password");
+      var passwordTyped = false;
       var loggedOn = null;
       try {
         loggedOn = sessionStorage.getItem("cloutySessionBoot");
@@ -573,7 +577,46 @@
         }, 600);
       }
 
+      /* Two steps, like XP: pick the user, and only then the password box. */
+      function pickUser() {
+        if (loggedOn === "true") return;
+        if (!welcome.classList.contains("is-select")) return;
+        welcome.classList.remove("is-select");
+        passwordTyped = false;
+        if (password) {
+          password.value = "";
+          password.focus();
+        }
+      }
+
+      function unpickUser() {
+        welcome.classList.add("is-select");
+        passwordTyped = false;
+        if (password) {
+          password.value = "";
+          password.blur();
+        }
+      }
+
+      /* An empty box goes nowhere; it just says so by shaking. */
+      function nudge() {
+        if (password) password.focus();
+        if (!pwBox) return;
+        pwBox.classList.add("is-nudge");
+        setTimeout(function () {
+          pwBox.classList.remove("is-nudge");
+        }, 460);
+      }
+
       function logOn() {
+        if (welcome.classList.contains("is-select")) {
+          pickUser();
+          return;
+        }
+        if (!password || password.value.length < 1) {
+          nudge();
+          return;
+        }
         try {
           sessionStorage.setItem("cloutySessionBoot", "true");
         } catch (e) {}
@@ -587,7 +630,20 @@
       window.finishBoot = logOn;
 
       if (go) go.addEventListener("click", logOn);
-      var passwordTyped = false;
+      if (back) {
+        back.addEventListener("click", function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          unpickUser();
+        });
+      }
+      if (userRow) {
+        userRow.addEventListener("click", function (e) {
+          /* The password row lives inside the row: only the name and tile pick. */
+          if (pwBox && e.target && pwBox.contains(e.target)) return;
+          pickUser();
+        });
+      }
       if (password) {
         /* A password manager may prefill the box; clear that on first focus */
         password.addEventListener("input", function () {
@@ -597,6 +653,12 @@
           if (!passwordTyped && password.value) password.value = "";
         });
         password.addEventListener("keydown", function (e) {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            unpickUser();
+            return;
+          }
           if (e.key !== "Enter") return;
           e.preventDefault();
           logOn();
@@ -604,7 +666,8 @@
       }
       if (nameButton) {
         nameButton.addEventListener("click", function () {
-          if (password) password.focus();
+          if (welcome.classList.contains("is-select")) pickUser();
+          else if (password) password.focus();
         });
       }
 
@@ -622,10 +685,8 @@
         document.querySelectorAll(".blur-target").forEach(function (el) {
           el.classList.remove("blur-target");
         });
-      } else if (password) {
-        setTimeout(function () {
-          password.focus();
-        }, 250);
+      } else {
+        unpickUser();
       }
     })();
 
@@ -758,8 +819,9 @@
           if (welcome) {
             welcome.hidden = false;
             welcome.classList.remove("is-gone");
+            welcome.classList.add("is-select");
             var password = document.getElementById("wl-password");
-            if (password) password.focus();
+            if (password) password.value = "";
           }
         });
       }
