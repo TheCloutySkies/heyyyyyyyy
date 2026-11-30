@@ -42,12 +42,19 @@
   var SCARE_MS = 2600;
   var SHOW_LEVEL_TOASTS = true;
 
-  /* Cut scene: fade to white, a comic page, then the face flies at the viewer. */
-  var CUT_FADE = 0.45;
-  var CUT_PANEL2 = 1.15;
-  var CUT_READY = 1.45;
+  /* The ending is a three-shot cut scene: a slow push on him walking to the
+     box, a hard cut into the box itself, then a frame he has to finish himself
+     by holding the pointer on it. Then the light, and the face. */
+  var CINE_BARS = 0.55;
+  var CINE_SHOT2 = 2.7;
+  var CINE_SHOT3 = 4.7;
+  var CINE_HOLD = 1.05;
+  var CINE_BURST = 0.5;
   var FLY_TIME = 0.42;
   var FLY_SCALE = 0.14;
+
+  /* The scream runs 75% hotter than the file's own level. */
+  var SCREAM_BOOST = 1.75;
 
   /* Framing: the level always fits, and phones show about 13 tiles across. */
   var VIEW_H = 540;
@@ -314,10 +321,18 @@
 
   var cutT = 0;
   var cutReady = false;
+  var cutDone = false;
+  var cineHolding = false;
+  var cineHold = 0;
+  var burstT = 0;
+  var cineBurstX = 0;
+  var cineBurstY = 0;
   var launchT = 0;
   var flyFromX = 0;
   var flyFromY = 0;
   var halftone = null;
+  var grainTile = null;
+  var grainPattern = null;
 
   var sceneEl = null;
   var sceneFailed = false;
@@ -386,6 +401,7 @@
   var audioCtx = null;
   var screamEl = null;
   var screamNodes = [];
+  var screamElementGain = null;
   var musicMaster = null;
   var musicFilter = null;
   var musicOn = false;
@@ -657,7 +673,7 @@
       if (e.pointerType === "mouse" && e.button > 0) return;
       if (state === "cutscene") {
         e.preventDefault();
-        if (cutReady) launchScare();
+        if (cutReady && !cutDone) cineHolding = true;
         return;
       }
       if (state !== "play") return;
@@ -667,9 +683,11 @@
     });
     canvas.addEventListener("pointerup", function () {
       keys.jumpHeld = false;
+      cineHolding = false;
     });
     canvas.addEventListener("pointercancel", function () {
       keys.jumpHeld = false;
+      cineHolding = false;
     });
   }
 
@@ -1269,11 +1287,7 @@
     }
 
     if (state === "cutscene") {
-      cutT += dt;
-      if (!cutReady && cutT >= CUT_FADE + CUT_READY) {
-        cutReady = true;
-        if (overlay) overlay.classList.add("maze-cut-on");
-      }
+      stepCutscene(dt);
       return;
     }
 
@@ -1374,23 +1388,17 @@
       return;
     }
 
-    var inCut = state === "cutscene" || state === "launch";
-    var fadingIn = state === "cutscene" && cutT < CUT_FADE;
-
-    if (!inCut || fadingIn) drawScene(dpr, viewScale, vw, vh, 0);
-
-    if (inCut) {
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      if (fadingIn) {
-        ctx.globalAlpha = Math.min(1, cutT / CUT_FADE);
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(0, 0, vw, vh);
-        ctx.globalAlpha = 1;
-      } else {
-        drawComicPage(dpr, vw, vh);
-      }
+    if (state === "launch") {
+      drawLaunchFrame(dpr, vw, vh);
       return;
     }
+
+    if (state === "cutscene") {
+      drawCutscene(dpr, vw, vh);
+      return;
+    }
+
+    drawScene(dpr, viewScale, vw, vh, 0);
 
     if (time < IRIS_TIME && state === "play") drawIris(dpr, vw, vh);
   }
@@ -2241,6 +2249,12 @@
     abyssLock = false;
     cutT = 0;
     cutReady = false;
+    cutDone = false;
+    cineHolding = false;
+    cineHold = 0;
+    burstT = 0;
+    cineBurstX = 0;
+    cineBurstY = 0;
     launchT = 0;
     keys.left = false;
     keys.right = false;
@@ -2300,6 +2314,7 @@
 
   function onBlur() {
     if (!isOpen) return;
+    cineHolding = false;
     if (state === "scare") return;
     paused = true;
     lastTime = 0;
@@ -2384,29 +2399,29 @@
     }
 
     if (state === "cutscene") {
-      var panelKey =
+      var holdKey =
+        code === "Space" ||
+        code === "Enter" ||
+        code === "NumpadEnter" ||
+        key === " " ||
+        key === "Spacebar" ||
+        key === "Enter";
+      if (holdKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (cutReady && !cutDone) cineHolding = true;
+        return;
+      }
+      if (
         isJumpKey(code, key) ||
         isLeftKey(code, key) ||
         isRightKey(code, key) ||
-        code === "Enter" ||
-        code === "NumpadEnter" ||
-        key === "Enter" ||
         code === "KeyR" ||
         key === "r" ||
-        key === "R";
-      if (panelKey) {
+        key === "R"
+      ) {
         e.preventDefault();
         e.stopPropagation();
-        if (
-          cutReady &&
-          (code === "Space" ||
-            code === "Enter" ||
-            code === "NumpadEnter" ||
-            key === " " ||
-            key === "Enter")
-        ) {
-          launchScare();
-        }
         return;
       }
     }
@@ -2467,6 +2482,17 @@
     var code = e.code || "";
     var key = e.key || "";
 
+    if (
+      code === "Space" ||
+      code === "Enter" ||
+      code === "NumpadEnter" ||
+      key === " " ||
+      key === "Spacebar" ||
+      key === "Enter"
+    ) {
+      cineHolding = false;
+    }
+
     if (isLeftKey(code, key)) {
       keys.left = false;
     } else if (isRightKey(code, key)) {
@@ -2479,6 +2505,7 @@
   function onPointerUpAnywhere() {
     if (!isOpen) return;
     keys.jumpHeld = false;
+    cineHolding = false;
   }
 
   function onFirstTouch() {
@@ -3016,6 +3043,7 @@
   }
 
   function playScream() {
+    resumeAudioIfNeeded();
     var ac = audioCtx;
     if (ac && screamBuffer) {
       try {
@@ -3026,7 +3054,7 @@
         var src = ac.createBufferSource();
         src.buffer = screamBuffer;
         var gain = ac.createGain();
-        gain.gain.value = 1;
+        gain.gain.value = SCREAM_BOOST;
         src.connect(gain);
         gain.connect(ac.destination);
         src.start(0);
@@ -3040,6 +3068,7 @@
       try {
         screamEl.muted = false;
         screamEl.volume = 1;
+        routeScreamElement();
         screamEl.currentTime = 0;
         var p = screamEl.play();
         if (p && typeof p.then === "function") {
@@ -3059,10 +3088,32 @@
     /* If the file never actually sounds, shriek anyway. */
     window.setTimeout(function () {
       if (!screamEl) return;
-      if (screamEl.paused || screamEl.muted || screamEl.currentTime < 0.05) {
+      if (
+        screamEl.paused ||
+        screamEl.muted ||
+        screamEl.currentTime < 0.05 ||
+        (audioCtx && audioCtx.state !== "running")
+      ) {
         startSynthShriek();
       }
     }, 400);
+  }
+
+  /* A media element cannot go past its own volume of 1, so the file is lifted
+     through the same context that plays everything else. */
+  function routeScreamElement() {
+    var ac = audioCtx;
+    if (!ac || !screamEl || screamElementGain) return;
+    if (ac.state !== "running") return;
+    try {
+      var src = ac.createMediaElementSource(screamEl);
+      screamElementGain = ac.createGain();
+      screamElementGain.gain.value = SCREAM_BOOST;
+      src.connect(screamElementGain);
+      screamElementGain.connect(ac.destination);
+    } catch (e) {
+      screamElementGain = null;
+    }
   }
 
   function stopScream() {
@@ -3111,8 +3162,8 @@
 
     var master = ac.createGain();
     master.gain.setValueAtTime(0.0001, t0);
-    master.gain.linearRampToValueAtTime(0.9, t0 + 0.005);
-    master.gain.setValueAtTime(0.9, Math.max(t0 + 0.006, endT - 0.5));
+    master.gain.linearRampToValueAtTime(1.6, t0 + 0.005);
+    master.gain.setValueAtTime(1.6, Math.max(t0 + 0.006, endT - 0.5));
     master.gain.linearRampToValueAtTime(0.0001, endT);
 
     var shaper = ac.createWaveShaper();
@@ -3239,6 +3290,10 @@
     state = "cutscene";
     cutT = 0;
     cutReady = false;
+    cutDone = false;
+    cineHolding = false;
+    cineHold = 0;
+    burstT = 0;
     launchT = 0;
 
     resetButtons();
@@ -3254,10 +3309,23 @@
       scareImg.style.transform = "";
     }
 
-    /* Reaching the prize takes the music away: silence under the panel, so the
-       scream is the only thing left to hear. */
+    /* Shot one opens on him a few steps out: he walks the rest of the way in. */
+    if (giftX >= 0) {
+      player.x = giftX - 104;
+      player.y = giftY;
+      player.vx = 90;
+      player.vy = 0;
+      player.onGround = true;
+      player.face = 1;
+      player.squash = 0;
+      player.blink = 2.4;
+    }
+
+    /* Reaching the prize takes the music away: silence under the cut scene, so
+       the scream is the only thing left to hear. */
     fadeOutMusic();
     rampTensionAudio(0, 0.08);
+    heart(0.45, 0.32);
   }
 
   /* Music runs from the moment the game opens, through every level. Reaching
@@ -3374,20 +3442,19 @@
   }
 
   function launchScare() {
-    if (state !== "cutscene" || !cutReady || launchT > 0) return;
+    if (state !== "cutscene" || !cutDone) return;
     state = "launch";
     launchT = 0;
 
     stopAllMusic();
     stopTensionAudio();
-    if (overlay) {
-      overlay.classList.remove("maze-cut-on");
-      overlay.classList.add("maze-scare-on");
-    }
+    if (overlay) overlay.classList.remove("maze-cut-on");
 
-    var box = comicBoxPoint();
-    flyFromX = box.x;
-    flyFromY = box.y;
+    /* The face comes out of the light where the box was. */
+    var vw = window.innerWidth || VW;
+    var vh = window.innerHeight || VH;
+    flyFromX = cineBurstX > 0 ? cineBurstX : vw / 2;
+    flyFromY = cineBurstY > 0 ? cineBurstY : vh / 2;
 
     if (scareImg) {
       scareImg.classList.add("maze-visible");
@@ -3416,7 +3483,10 @@
     scareTimer = window.setTimeout(endScare, SCARE_MS);
   }
 
-  /* ----- The comic page ------------------------------------------------ */
+  /* ----- The cut scene ------------------------------------------------- */
+  /* Three shots cut hard against each other: a slow push on him walking to the
+     box, a cut into the box itself, then a frame only the player can finish,
+     by holding the pointer on it until the ring closes. Then the light. */
 
   function halftonePattern() {
     if (halftone) return halftone;
@@ -3452,352 +3522,515 @@
     ctx.closePath();
   }
 
-  function comicLayout() {
-    var vw = window.innerWidth || VW;
-    var vh = window.innerHeight || VH;
-    var m = Math.max(10, Math.min(vw, vh) * 0.05);
-    var page = { x: m, y: m, w: vw - m * 2, h: vh - m * 2 };
-    var gap = Math.max(8, Math.min(vw, vh) * 0.028);
-    var p1;
-    var p2;
-    if (page.w >= page.h) {
-      var halfW = (page.w - gap * 3) / 2;
-      p1 = { x: page.x + gap, y: page.y + gap, w: halfW, h: page.h - gap * 2 };
-      p2 = {
-        x: page.x + gap * 2 + halfW,
-        y: page.y + gap,
-        w: halfW,
-        h: page.h - gap * 2
-      };
+  function cutShot() {
+    if (cutT < CINE_SHOT2) return 0;
+    if (cutT < CINE_SHOT3) return 1;
+    return 2;
+  }
+
+  /* The shot list, stepped in fixed time so a slow frame never skips a beat. */
+  function stepCutscene(dt) {
+    var was = cutShot();
+    cutT += dt;
+    var now = cutShot();
+
+    if (cutT < CINE_SHOT2) {
+      /* He walks the last few steps in, then stops at the box. */
+      var walk = smoothstep(clamp01(cutT / (CINE_SHOT2 * 0.72)));
+      var fromX = giftX - 104;
+      var toX = giftX - 30;
+      player.x = fromX + (toX - fromX) * walk;
+      player.vx = cutT < CINE_SHOT2 * 0.72 ? 90 : 0;
     } else {
-      var halfH = (page.h - gap * 3) / 2;
-      p1 = { x: page.x + gap, y: page.y + gap, w: page.w - gap * 2, h: halfH };
-      p2 = {
-        x: page.x + gap,
-        y: page.y + gap * 2 + halfH,
-        w: page.w - gap * 2,
-        h: halfH
-      };
+      player.x = giftX - 30;
+      player.vx = 0;
     }
-    return { page: page, p1: p1, p2: p2, gap: gap };
-  }
+    player.y = giftY;
+    player.vy = 0;
+    player.onGround = true;
+    player.face = 1;
+    player.squash = 0;
+    player.animT += dt;
+    player.blink -= dt;
+    if (player.blink < -0.12) player.blink = 2.4 + Math.random() * 1.2;
 
-  /* Where the box sits inside the second panel: the face leaves from here. */
-  function comicBoxPoint() {
-    var L = comicLayout();
-    return {
-      x: L.p2.x + L.p2.w * 0.6,
-      y: L.p2.y + L.p2.h * 0.68
-    };
-  }
-
-  function panelClip(r) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(r.x, r.y, r.w, r.h);
-    ctx.clip();
-  }
-
-  function panelFrame(r) {
-    ctx.strokeStyle = "#2f2a3a";
-    ctx.lineWidth = Math.max(3, Math.min(r.w, r.h) * 0.022);
-    ctx.strokeRect(r.x, r.y, r.w, r.h);
-  }
-
-  function drawComicPage(dpr, vw, vh) {
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-    var L = comicLayout();
-    var page = L.page;
-    var t = cutT - CUT_FADE;
-
-    ctx.fillStyle = "#fff4e8";
-    ctx.fillRect(0, 0, vw, vh);
-
-    var dots = halftonePattern();
-    if (dots) {
-      ctx.fillStyle = dots;
-      ctx.fillRect(page.x, page.y, page.w, page.h);
+    if (now === 1 && was === 0) {
+      sfxNoise("lowpass", 420, 90, 0.6, 0.5, 0.05);
+      heart(0.5, 0.3);
     }
 
-    ctx.strokeStyle = "#2f2a3a";
-    ctx.lineWidth = Math.max(2, Math.min(vw, vh) * 0.008);
-    ctx.strokeRect(page.x, page.y, page.w, page.h);
-
-    drawComicPanel1(L.p1, Math.max(0, t));
-    if (t >= CUT_PANEL2) drawComicPanel2(L.p2, t - CUT_PANEL2);
-    else drawComicPanelBlank(L.p2);
-    if (t >= CUT_READY) drawComicBubble(L, t - CUT_READY);
-  }
-
-  function drawComicPanelBlank(r) {
-    panelClip(r);
-    ctx.fillStyle = "#fdf1e5";
-    ctx.fillRect(r.x, r.y, r.w, r.h);
-    ctx.restore();
-    panelFrame(r);
-  }
-
-  function drawComicCloud(x, y, r) {
-    ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.arc(x + r * 1.1, y + r * 0.25, r * 0.8, 0, Math.PI * 2);
-    ctx.arc(x - r * 1.1, y + r * 0.3, r * 0.7, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  function drawComicSparkle(x, y, s, phase) {
-    var k = 0.5 + 0.5 * Math.sin(phase);
-    ctx.save();
-    ctx.globalAlpha = 0.35 + 0.65 * k;
-    ctx.fillStyle = "#fff3b0";
-    ctx.beginPath();
-    ctx.moveTo(x, y - s);
-    ctx.lineTo(x + s * 0.35, y - s * 0.35);
-    ctx.lineTo(x + s, y);
-    ctx.lineTo(x + s * 0.35, y + s * 0.35);
-    ctx.lineTo(x, y + s);
-    ctx.lineTo(x - s * 0.35, y + s * 0.35);
-    ctx.lineTo(x - s, y);
-    ctx.lineTo(x - s * 0.35, y - s * 0.35);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-  }
-
-  function drawComicGuy(x, bottom, h, face, phase, armsOut) {
-    var headR = h * 0.2;
-    var headY = bottom - h + headR;
-    var hipY = bottom - h * 0.32;
-    var shoulderY = bottom - h + headR * 2 + h * 0.04;
-    var swing = Math.sin(phase) * h * 0.16;
-
-    ctx.strokeStyle = "#2f2a3a";
-    ctx.lineWidth = Math.max(2, h * 0.075);
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-
-    line(x, hipY, x + swing, bottom);
-    line(x, hipY, x - swing, bottom);
-    line(x, hipY, x, shoulderY);
-
-    if (armsOut) {
-      line(x, shoulderY + h * 0.03, x + h * 0.24 * face, shoulderY - h * 0.02);
-      line(x, shoulderY + h * 0.1, x + h * 0.18 * face, shoulderY + h * 0.22);
-    } else {
-      line(x, shoulderY + h * 0.03, x - h * 0.18 * face, hipY - h * 0.02);
-      line(x, shoulderY + h * 0.03, x + h * 0.18 * face, hipY - h * 0.02);
+    if (!cutReady && cutT >= CINE_SHOT3) {
+      cutReady = true;
+      if (overlay) overlay.classList.add("maze-cut-on");
+      sfxTone("sine", 196, 150, 0.7, 0.045, 0);
+      heart(0.62, 0.28);
     }
 
-    if (faceReady && faceImg) {
-      var ih = (headR * 2) / 0.6;
-      var iw = ih * (faceImg.width / faceImg.height);
-      ctx.drawImage(faceImg, x - iw / 2, headY + headR - ih, iw, ih);
-      return;
-    }
-
-    ctx.fillStyle = "#ffffff";
-    ctx.strokeStyle = "#2f2a3a";
-    ctx.lineWidth = Math.max(2, h * 0.045);
-    ctx.beginPath();
-    ctx.arc(x, headY, headR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = "#2f2a3a";
-    ctx.beginPath();
-    ctx.arc(x - headR * 0.35, headY - headR * 0.08, headR * 0.13, 0, Math.PI * 2);
-    ctx.arc(x + headR * 0.35, headY - headR * 0.08, headR * 0.13, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = "#2f2a3a";
-    ctx.lineWidth = Math.max(1.2, headR * 0.14);
-    ctx.beginPath();
-    ctx.arc(x, headY + headR * 0.06, headR * 0.38, Math.PI * 0.2, Math.PI * 0.8);
-    ctx.stroke();
-
-    ctx.fillStyle = "rgba(255, 201, 212, 0.9)";
-    ctx.beginPath();
-    ctx.arc(x - headR * 0.62, headY + headR * 0.2, headR * 0.18, 0, Math.PI * 2);
-    ctx.arc(x + headR * 0.62, headY + headR * 0.2, headR * 0.18, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  function drawComicBox(x, bottom, h, open, t) {
-    var w = h * 1.15;
-    var left = x - w / 2;
-    var top = bottom - h;
-    var ink = Math.max(2, h * 0.06);
-
-    ctx.fillStyle = "#ffb3c7";
-    ctx.fillRect(left, top, w, h);
-    ctx.strokeStyle = "#2f2a3a";
-    ctx.lineWidth = ink;
-    ctx.strokeRect(left, top, w, h);
-
-    ctx.fillStyle = "#ff6f91";
-    ctx.fillRect(x - w * 0.09, top, w * 0.18, h);
-    ctx.fillRect(left, top + h * 0.4, w, h * 0.12);
-
-    if (open > 0.01) {
-      ctx.save();
-      ctx.globalAlpha = Math.min(0.9, open);
-      ctx.fillStyle = "#fff3b0";
-      ctx.beginPath();
-      ctx.moveTo(left + w * 0.15, top);
-      ctx.lineTo(x, top - h * (0.7 + open * 1.6));
-      ctx.lineTo(left + w * 0.85, top);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    }
-
-    ctx.save();
-    ctx.translate(left, top);
-    ctx.rotate(-open * 0.9);
-    ctx.fillStyle = "#ffc6d6";
-    ctx.fillRect(0, -h * 0.2, w, h * 0.2);
-    ctx.strokeStyle = "#2f2a3a";
-    ctx.lineWidth = ink;
-    ctx.strokeRect(0, -h * 0.2, w, h * 0.2);
-    ctx.fillStyle = "#ff6f91";
-    ctx.fillRect(w * 0.41, -h * 0.2, w * 0.18, h * 0.2);
-    ctx.beginPath();
-    ctx.arc(w * 0.34, -h * 0.3, h * 0.12, 0, Math.PI * 2);
-    ctx.arc(w * 0.66, -h * 0.3, h * 0.12, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  function drawComicPanel1(r, t) {
-    panelClip(r);
-
-    ctx.fillStyle = "#d9f1ff";
-    ctx.fillRect(r.x, r.y, r.w, r.h);
-    drawComicCloud(r.x + r.w * 0.22, r.y + r.h * 0.18, r.h * 0.07);
-    drawComicCloud(r.x + r.w * 0.64, r.y + r.h * 0.12, r.h * 0.05);
-
-    var groundY = r.y + r.h * 0.84;
-    ctx.fillStyle = "#8fd97a";
-    ctx.fillRect(r.x, groundY, r.w, r.h - (groundY - r.y));
-    ctx.fillStyle = "#b4f09a";
-    ctx.fillRect(r.x, groundY, r.w, r.h * 0.022);
-
-    var boxH = r.h * 0.24;
-    var boxX = r.x + r.w * 0.74;
-    drawComicBox(boxX, groundY, boxH, 0, t);
-
-    var walk = clamp01(t / CUT_PANEL2);
-    var eased = smoothstep(walk);
-    var guyH = r.h * 0.34;
-    var guyX = r.x + r.w * (0.2 + 0.36 * eased);
-
-    if (walk < 1) {
-      ctx.strokeStyle = "rgba(47, 42, 58, 0.4)";
-      ctx.lineWidth = Math.max(1.5, r.h * 0.008);
-      for (var i = 0; i < 3; i++) {
-        var ly = groundY - guyH * (0.25 + i * 0.2);
-        line(guyX - guyH * 0.55 - i * 4, ly, guyX - guyH * 0.25 - i * 4, ly);
+    if (cutReady && !cutDone) {
+      if (cineHolding) {
+        cineHold = Math.min(CINE_HOLD, cineHold + dt);
+        if (cineHold >= CINE_HOLD) beginBurst();
+      } else if (cineHold > 0) {
+        cineHold = Math.max(0, cineHold - dt * 1.7);
       }
     }
 
-    drawComicGuy(guyX, groundY, guyH, 1, t * 12, false);
-    drawComicSparkle(boxX + boxH * 0.7, groundY - boxH * 1.5, boxH * 0.16, t * 4);
-
-    ctx.restore();
-    panelFrame(r);
+    if (cutDone) {
+      burstT += dt;
+      if (burstT >= CINE_BURST) launchScare();
+    }
   }
 
-  function drawComicPanel2(r, t) {
-    panelClip(r);
+  /* The burst: the lid gives way and the light takes the frame. */
+  function beginBurst() {
+    if (cutDone) return;
+    cutDone = true;
+    burstT = 0;
+    cineHolding = false;
+    cineHold = CINE_HOLD;
+    if (overlay) overlay.classList.remove("maze-cut-on");
 
-    ctx.fillStyle = "#ffe8f1";
-    ctx.fillRect(r.x, r.y, r.w, r.h);
+    var p = cineBoxPoint();
+    cineBurstX = p.x;
+    cineBurstY = p.y;
+
+    stopAllMusic();
+    heart(1, 0.4);
+  }
+
+  function cineBaseScale() {
+    var vw = window.innerWidth || VW;
+    var vh = window.innerHeight || VH;
+    var s = Math.min(vh / VIEW_H, vw / VIEW_MIN_W);
+    if (!isFinite(s) || s <= 0) s = 1;
+    return s;
+  }
+
+  /* The letterbox, and it never eats more than a sliver of a phone. */
+  function cineBarHeight(vw, vh) {
+    return Math.max(16, Math.min(vh * 0.085, vw * 0.11));
+  }
+
+  function cineBarK() {
+    return smoothstep(clamp01(cutT / CINE_BARS));
+  }
+
+  /* The camera for a world shot: which 0 is the approach, which 1 the hold.
+     It is returned, not applied, so the ring can sit on the box. */
+  function cineWorldView(which, t) {
+    var vw = window.innerWidth || VW;
+    var vh = window.innerHeight || VH;
+    var base = cineBaseScale();
+    var span = which === 0 ? CINE_SHOT2 * 0.9 : cutDone ? 0.4 : 6;
+    var k = smoothstep(clamp01(t / span));
+    var z0 = which === 0 ? 1.02 : 1.72;
+    var z1 = which === 0 ? 1.6 : 2.28;
+    var s = base * (z0 + (z1 - z0) * k);
+    if (which === 1 && cutDone) {
+      s = s * (1 + 0.14 * smoothstep(clamp01(burstT / CINE_BURST)));
+    }
+    var driftX = Math.sin(t * 1.7) * 1.5 + Math.sin(t * 0.73 + 1.1) * 1.9;
+    var driftY = Math.cos(t * 1.27) * 1.3;
+    var focusX = which === 0 ? giftX - 30 : giftX - 8;
+    return {
+      s: s,
+      vw: vw,
+      vh: vh,
+      cameraX: focusX - (vw / s) * 0.5 + driftX / s,
+      viewY: giftY - 18 - (vh / s) * 0.58 + driftY / s
+    };
+  }
+
+  /* Where the box is on screen in the shot that is up right now. */
+  function cineBoxPoint() {
+    var which = cutT < CINE_SHOT2 ? 0 : 1;
+    var t = which === 0 ? cutT : cutT - CINE_SHOT3;
+    if (t < 0) t = 0;
+    var v = cineWorldView(which, t);
+    return {
+      x: (giftX - v.cameraX) * v.s,
+      y: (giftY - 15 - v.viewY) * v.s,
+      s: v.s
+    };
+  }
+
+  function drawCutscene(dpr, vw, vh) {
+    if (cutT < CINE_SHOT2) {
+      drawCineWorldShot(dpr, vw, vh, 0, cutT);
+    } else if (cutT < CINE_SHOT3) {
+      drawCineInsertShot(dpr, vw, vh, cutT - CINE_SHOT2);
+    } else {
+      drawCineWorldShot(dpr, vw, vh, 1, cutT - CINE_SHOT3);
+      if (cutDone) drawCineBurst(dpr, vw, vh);
+    }
+    drawCineFrame(dpr, vw, vh);
+  }
+
+  /* The world itself, through the shot's camera: the scene, the palette, the
+     dread and the vignette all come along untouched. */
+  function drawCineWorldShot(dpr, vw, vh, which, t) {
+    var v = cineWorldView(which, t);
+    var oldX = cameraX;
+    var oldY = viewY;
+    var oldW = viewW;
+    var oldH = viewH;
+    var oldS = viewScale;
+
+    cameraX = v.cameraX;
+    viewY = v.viewY;
+    viewW = v.vw / v.s;
+    viewH = v.vh / v.s;
+    viewScale = v.s;
+
+    drawScene(dpr, v.s, vw, vh, 0);
+
+    cameraX = oldX;
+    viewY = oldY;
+    viewW = oldW;
+    viewH = oldH;
+    viewScale = oldS;
+  }
+
+  /* Shot two: a cut into the box itself, close and out of focus at the edges. */
+  function drawCineInsertShot(dpr, vw, vh, t) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    var bar = cineBarHeight(vw, vh) * cineBarK();
+    var mh = Math.max(1, vh - bar * 2);
+    var cx = vw * 0.5;
+    var cy = bar + mh * 0.56;
+    var unit = Math.min(vw, mh);
+
+    var bg = ctx.createLinearGradient(0, bar, 0, bar + mh);
+    bg.addColorStop(0, "#2b2136");
+    bg.addColorStop(0.55, "#483350");
+    bg.addColorStop(1, "#191420");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, vw, vh);
+
+    var bokeh = [
+      [0.18, 0.26, 0.24, 0.13],
+      [0.84, 0.2, 0.17, 0.1],
+      [0.72, 0.8, 0.27, 0.07]
+    ];
+    for (var i = 0; i < bokeh.length; i++) {
+      var bx = vw * bokeh[i][0];
+      var by = bar + mh * bokeh[i][1];
+      var br = unit * bokeh[i][2];
+      var bgrad = ctx.createRadialGradient(bx, by, 0, bx, by, br);
+      bgrad.addColorStop(0, "rgba(255, 214, 190, " + bokeh[i][3] + ")");
+      bgrad.addColorStop(1, "rgba(255, 214, 190, 0)");
+      ctx.fillStyle = bgrad;
+      ctx.beginPath();
+      ctx.arc(bx, by, br, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    var pool = ctx.createRadialGradient(cx, cy, 0, cx, cy, unit * 0.66);
+    pool.addColorStop(0, "rgba(255, 246, 214, 0.28)");
+    pool.addColorStop(0.5, "rgba(255, 224, 186, 0.1)");
+    pool.addColorStop(1, "rgba(255, 224, 186, 0)");
+    ctx.fillStyle = pool;
+    ctx.fillRect(0, 0, vw, vh);
+
+    var size = Math.min(vw * 0.78, mh * 0.64) * (1 + 0.1 * smoothstep(clamp01(t / 2.2)));
+    var jitter = 1.4 + t * 2.4;
+    var jx = (Math.random() * 2 - 1) * jitter;
+    var jy = (Math.random() * 2 - 1) * jitter * 0.7;
+
+    drawCineBox(cx + jx, cy + jy, size, 0.05 + 0.045 * Math.sin(t * 5.4), t);
+
+    ctx.fillStyle = "#fff3d6";
+    for (var d = 0; d < 16; d++) {
+      var ph = d * 1.7;
+      var dx = cx + Math.sin(ph * 2.1 + t * 0.5) * size * 0.5;
+      var dy = cy + size * 0.4 - ((t * (18 + d * 4) + d * 61) % (size * 0.9));
+      ctx.globalAlpha = 0.1 + 0.26 * (0.5 + 0.5 * Math.sin(t * 2 + ph));
+      ctx.beginPath();
+      ctx.arc(dx, dy, 1.4 + (d % 3) * 0.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawCineBox(cx, cy, size, open, t) {
+    var w = size * 0.9;
+    var h = size * 0.82;
+    var lidH = h * 0.28;
+    var ink = Math.max(2.5, w * 0.02);
+    var left = -w / 2;
+    var top = -h / 2;
 
     ctx.save();
-    ctx.translate(r.x + r.w * 0.6, r.y + r.h * 0.5);
-    ctx.fillStyle = "#fff3b0";
-    for (var i = 0; i < 12; i++) {
-      var a = (i / 12) * Math.PI * 2 + t * 0.25;
+    ctx.translate(cx, cy);
+
+    ctx.fillStyle = "rgba(10, 6, 16, 0.38)";
+    ctx.beginPath();
+    ctx.ellipse(0, h * 0.56, w * 0.56, h * 0.07, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    var leak = Math.min(1, open * 6);
+    if (leak > 0.01) {
+      var lg = ctx.createRadialGradient(
+        0,
+        top + lidH * 0.6,
+        0,
+        0,
+        top + lidH * 0.6,
+        w * (0.6 + open * 2)
+      );
+      lg.addColorStop(0, "rgba(255, 250, 224, " + (0.9 * leak).toFixed(3) + ")");
+      lg.addColorStop(0.4, "rgba(255, 222, 178, " + (0.42 * leak).toFixed(3) + ")");
+      lg.addColorStop(1, "rgba(255, 222, 178, 0)");
+      ctx.fillStyle = lg;
+      ctx.fillRect(-w, top - h, w * 2, h * 3);
+    }
+
+    var body = ctx.createLinearGradient(0, top, 0, top + h);
+    body.addColorStop(0, "#ffc4d4");
+    body.addColorStop(1, "#e08aa9");
+    ctx.fillStyle = body;
+    roundRectPath(left, top + lidH * 0.62, w, h - lidH * 0.62, w * 0.05);
+    ctx.fill();
+    ctx.strokeStyle = "#241e2e";
+    ctx.lineWidth = ink;
+    ctx.stroke();
+
+    ctx.fillStyle = "#ff6f91";
+    ctx.fillRect(-w * 0.055, top + lidH * 0.62, w * 0.11, h - lidH * 0.62);
+    ctx.fillRect(left + w * 0.05, top + h * 0.55, w * 0.9, h * 0.1);
+
+    ctx.strokeStyle = "rgba(255, 250, 224, " + (0.2 + 0.6 * leak).toFixed(3) + ")";
+    ctx.lineWidth = Math.max(1.4, ink * 0.6);
+    ctx.beginPath();
+    ctx.moveTo(left + w * 0.04, top + lidH * 0.62);
+    ctx.lineTo(left + w * 0.96, top + lidH * 0.62);
+    ctx.stroke();
+
+    ctx.save();
+    ctx.translate(0, top + lidH * 0.62);
+    ctx.rotate(-open * 0.5);
+
+    var lid = ctx.createLinearGradient(0, -lidH, 0, 0);
+    lid.addColorStop(0, "#ffd0dd");
+    lid.addColorStop(1, "#f3a6bd");
+    ctx.fillStyle = lid;
+    roundRectPath(left, -lidH, w, lidH, w * 0.05);
+    ctx.fill();
+    ctx.strokeStyle = "#241e2e";
+    ctx.lineWidth = ink;
+    ctx.stroke();
+
+    ctx.fillStyle = "#ff6f91";
+    ctx.fillRect(-w * 0.055, -lidH, w * 0.11, lidH);
+
+    ctx.beginPath();
+    ctx.ellipse(-w * 0.1, -lidH * 1.04, w * 0.11, lidH * 0.5, -0.5, 0, Math.PI * 2);
+    ctx.ellipse(w * 0.1, -lidH * 1.04, w * 0.11, lidH * 0.5, 0.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(0, -lidH * 1.02, w * 0.04, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+    ctx.restore();
+  }
+
+  /* The burst: rays and a bloom out of the box, then the whole frame goes. */
+  function drawCineBurst(dpr, vw, vh) {
+    var p = cineBoxPoint();
+    var k = clamp01(burstT / (CINE_BURST * 0.9));
+    var R = Math.max(vw, vh) * (0.25 + k * 1.1);
+    var rays = 14;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.save();
+    ctx.globalAlpha = 0.12 + 0.45 * k;
+    ctx.fillStyle = "#fff8d6";
+    for (var i = 0; i < rays; i++) {
+      var a = (i / rays) * Math.PI * 2 + burstT * 0.7;
+      var spread = 0.09 + 0.03 * Math.sin(burstT * 9 + i);
       ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(Math.cos(a) * r.w * 0.55, Math.sin(a) * r.w * 0.55);
-      ctx.lineTo(Math.cos(a + 0.16) * r.w * 0.55, Math.sin(a + 0.16) * r.w * 0.55);
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(p.x + Math.cos(a - spread) * R, p.y + Math.sin(a - spread) * R);
+      ctx.lineTo(p.x + Math.cos(a + spread) * R, p.y + Math.sin(a + spread) * R);
       ctx.closePath();
       ctx.fill();
     }
     ctx.restore();
 
-    var groundY = r.y + r.h * 0.84;
-    ctx.fillStyle = "#8fd97a";
-    ctx.fillRect(r.x, groundY, r.w, r.h - (groundY - r.y));
-    ctx.fillStyle = "#b4f09a";
-    ctx.fillRect(r.x, groundY, r.w, r.h * 0.022);
-
-    var open = 0.22 + Math.sin(t * 3) * 0.05;
-    if (state === "launch") {
-      open = 0.22 + 0.78 * clamp01(launchT / (FLY_TIME * 0.7));
-    }
-
-    var boxH = r.h * 0.34;
-    var boxX = r.x + r.w * 0.6;
-    drawComicBox(boxX, groundY, boxH, open, t);
-
-    drawComicGuy(r.x + r.w * 0.28, groundY, r.h * 0.38, 1, 0, true);
-    drawComicSparkle(r.x + r.w * 0.84, r.y + r.h * 0.3, boxH * 0.1, t * 5);
-
-    ctx.restore();
-    panelFrame(r);
+    var g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, Math.max(vw, vh) * (0.2 + k * 0.9));
+    g.addColorStop(0, "rgba(255, 255, 255, " + (0.15 + 0.85 * k).toFixed(3) + ")");
+    g.addColorStop(0.5, "rgba(255, 248, 214, " + (0.55 * k).toFixed(3) + ")");
+    g.addColorStop(1, "rgba(255, 236, 200, 0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, vw, vh);
   }
 
-  function drawComicBubble(L, t) {
-    var pop = clamp01(t / 0.22);
-    var pulse = 1 + Math.sin(time * 3) * 0.03;
-    var scale = (0.7 + 0.3 * pop) * pulse;
+  /* Bars, grain, a light leak, the ring, and the white-out. */
+  function drawCineFrame(dpr, vw, vh) {
+    var bar = cineBarHeight(vw, vh) * cineBarK();
+    var mh = Math.max(1, vh - bar * 2);
 
-    var fontPx = Math.max(13, Math.min(L.page.w, L.page.h) * 0.042);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    var lx = vw * (0.84 + Math.sin(cutT * 0.5) * 0.03);
+    var leak = ctx.createRadialGradient(
+      lx,
+      bar + mh * 0.1,
+      0,
+      lx,
+      bar + mh * 0.1,
+      Math.max(vw, vh) * 0.72
+    );
+    leak.addColorStop(0, "rgba(255, 216, 168, 0.2)");
+    leak.addColorStop(1, "rgba(255, 216, 168, 0)");
+    ctx.fillStyle = leak;
+    ctx.fillRect(0, 0, vw, vh);
+
+    drawCineGrain(dpr, vw, vh, bar);
+
+    if (!cutDone && cutReady) drawCineHold(dpr, vw, vh);
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = "#05040a";
+    ctx.fillRect(0, 0, vw, bar + 0.5);
+    ctx.fillRect(0, vh - bar - 0.5, vw, bar + 1);
+
+    if (cutDone) {
+      ctx.globalAlpha = smoothstep(clamp01(burstT / (CINE_BURST * 0.82)));
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, vw, vh);
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  function cineGrainPattern() {
+    if (grainPattern) return grainPattern;
+    if (!grainTile) {
+      var c = document.createElement("canvas");
+      c.width = 256;
+      c.height = 256;
+      var g = c.getContext("2d");
+      for (var i = 0; i < 2600; i++) {
+        var light = Math.random() > 0.5;
+        var a = 0.15 + Math.random() * 0.35;
+        g.fillStyle = light
+          ? "rgba(255,255,255," + a.toFixed(2) + ")"
+          : "rgba(0,0,0," + a.toFixed(2) + ")";
+        g.fillRect(Math.random() * 256, Math.random() * 256, 1, 1);
+      }
+      grainTile = c;
+    }
+    try {
+      grainPattern = ctx.createPattern(grainTile, "repeat");
+    } catch (e) {
+      grainPattern = null;
+    }
+    return grainPattern;
+  }
+
+  function drawCineGrain(dpr, vw, vh, bar) {
+    var pat = cineGrainPattern();
+    if (!pat) return;
+    var ox = -Math.random() * 256;
+    var oy = -Math.random() * 256;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, bar, vw, Math.max(1, vh - bar * 2));
+    ctx.clip();
+    ctx.translate(ox, oy);
+    ctx.globalAlpha = 0.07;
+    ctx.fillStyle = pat;
+    ctx.fillRect(-ox, -oy, vw, vh);
+    ctx.restore();
+  }
+
+  /* The one thing he has to do himself: hold until the ring closes. */
+  function drawCineHold(dpr, vw, vh) {
+    var p = cineBoxPoint();
+    var r = Math.max(30, Math.min(vw, vh) * 0.11);
+    var k = clamp01(cineHold / CINE_HOLD);
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    ctx.lineCap = "round";
+    ctx.strokeStyle = "rgba(16, 10, 22, 0.4)";
+    ctx.lineWidth = Math.max(3, r * 0.14);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    if (k > 0.002) {
+      ctx.strokeStyle = k >= 1 ? "#ff6f91" : "#ffd66e";
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k);
+      ctx.stroke();
+    } else {
+      var pulse = 0.5 + 0.5 * Math.sin(cutT * 4);
+      ctx.globalAlpha = 0.22 + 0.34 * pulse;
+      ctx.strokeStyle = "#fff3d6";
+      ctx.lineWidth = Math.max(2, r * 0.08);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r * (1.06 + 0.12 * pulse), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+    ctx.lineCap = "butt";
+
+    drawCineBubble(p.x, p.y - r, vw, vh);
+  }
+
+  function drawCineBubble(x, y, vw, vh) {
+    var bar = cineBarHeight(vw, vh) * cineBarK();
+    var fontPx = Math.max(13, Math.min(vw * 0.038, 21));
     ctx.font =
       "700 " +
       fontPx.toFixed(1) +
       "px \"Comic Sans MS\", \"Chalkboard SE\", \"Baloo 2\", cursive";
-    var label = "Click to open prize";
-    var textW = ctx.measureText(label).width;
-    var padX = fontPx * 0.9;
-    var padY = fontPx * 0.62;
-    var bw = Math.min(L.page.w * 0.82, textW + padX * 2);
-    var bh = fontPx + padY * 2;
 
-    var cx = L.p2.x + L.p2.w * 0.55;
-    var cy = L.p2.y + L.p2.h * 0.26;
+    var label = "Hold to open the prize";
+    var textW = ctx.measureText(label).width;
+    var bw = Math.min(vw - 24, textW + fontPx * 1.8);
+    var bh = fontPx * 1.9;
+    var cx = clampNum(x, bw / 2 + 12, vw - bw / 2 - 12);
+    var cy = clampNum(y - bh * 0.62, bar + bh * 0.62 + 6, vh - bar - bh * 0.62);
     var ink = Math.max(2, fontPx * 0.13);
 
     ctx.save();
     ctx.translate(cx, cy);
-    ctx.scale(scale, scale);
 
-    ctx.fillStyle = "#ffffff";
-    ctx.strokeStyle = "#2f2a3a";
+    ctx.fillStyle = "#fffdf6";
+    ctx.strokeStyle = "#241e2e";
     ctx.lineWidth = ink;
+
     ctx.beginPath();
-    ctx.moveTo(-bw * 0.06, bh * 0.34);
-    ctx.lineTo(-bw * 0.26, bh * 0.95);
-    ctx.lineTo(bw * 0.14, bh * 0.34);
+    ctx.moveTo(-bw * 0.1, bh * 0.3);
+    ctx.lineTo(-bw * 0.02, bh * 0.98);
+    ctx.lineTo(bw * 0.16, bh * 0.3);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = "#ffffff";
-    roundRectPath(-bw / 2, -bh / 2, bw, bh, bh * 0.45);
+    roundRectPath(-bw / 2, -bh / 2, bw, bh, bh * 0.42);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = "#2f2a3a";
+    ctx.fillStyle = "#241e2e";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(label, 0, fontPx * 0.04);
+    ctx.fillText(label, 0, fontPx * 0.06);
 
     ctx.restore();
+  }
+
+  /* Under the flying face the frame is nothing but light. */
+  function drawLaunchFrame(dpr, vw, vh) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, vw, vh);
   }
 
   function endScare() {
