@@ -1,9 +1,11 @@
 /**
  * Hidden easter egg — click the period in "Cloutyskies.org".
  *
- * A cute three-level stickman platformer that ends in a jump scare: a pastel
- * sky, party-hat spikes, a music-box loop, and a gift box waiting at the end
- * of level three. The trigger stays the period in the welcome headline.
+ * A three-level stickman platformer that ends in a jump scare. It is meant to
+ * read as a small, finished game: layered parallax scenery, three moods, a
+ * living character, and — on the last level — a slow build of dread around the
+ * gift box before the comic page and the face. The trigger stays the period in
+ * the welcome headline.
  */
 (function () {
   "use strict";
@@ -55,8 +57,18 @@
   var ABYSS_TIME = 5;
   var ABYSS_SCARE_MS = 1600;
 
-  /* Level moods: bright morning, warm dusk, violet dusk. Every colour the
-     running game draws comes from the active palette. */
+  /* The build before the gift: how far from it the dread starts, how long the
+     world holds still once he touches it, and the little opening iris. */
+  var TENSION_START = 16 * T;
+  var BEAT_TIME = 0.95;
+  var IRIS_TIME = 0.55;
+
+  var SHAKE_DECAY = 7;
+  var CAMERA_LEAD = 0.42;
+  var HITSTOP = 0.07;
+
+  /* Level moods: bright morning, warm dusk, violet dusk — plus the colour the
+     violet one drains toward as he nears the box. */
   var PALETTES = [
     {
       skyTop: "#aee7ff",
@@ -84,7 +96,12 @@
       ink: "#4a4a68",
       head: "#ffffff",
       blush: "#ffc9d4",
-      dust: "#ffffff"
+      dust: "#ffffff",
+      hillFar: "#c4ecdf",
+      hillNear: "#a6dfc4",
+      tree: "#7fc9a1",
+      treeTrunk: "#9c7b60",
+      mote: "#ffffff"
     },
     {
       skyTop: "#8fbfdc",
@@ -112,7 +129,12 @@
       ink: "#43394a",
       head: "#fff6ec",
       blush: "#ffc0b4",
-      dust: "#ffe7cf"
+      dust: "#ffe7cf",
+      hillFar: "#dcc3a8",
+      hillNear: "#bfa184",
+      tree: "#8d9a6b",
+      treeTrunk: "#8b6a4d",
+      mote: "#ffe9cf"
     },
     {
       skyTop: "#7d84b8",
@@ -140,9 +162,48 @@
       ink: "#382f43",
       head: "#fbf1f5",
       blush: "#f2adc2",
-      dust: "#ece0ee"
+      dust: "#ece0ee",
+      hillFar: "#9a93bb",
+      hillNear: "#7f7ba4",
+      tree: "#6a6d93",
+      treeTrunk: "#5d4f63",
+      mote: "#f0e2f4"
     }
   ];
+
+  var DREAD = {
+    skyTop: "#4e5478",
+    skyBottom: "#8f7f9e",
+    cloud: "#b6a8c4",
+    sun: "#d9b3c6",
+    sunLine: "#8e7a98",
+    grass: "#4f7a6c",
+    grassLip: "#6d9c85",
+    dirt: "#7f6d7c",
+    dirtSpeck: "#6b5b6c",
+    soilTop: "#574a58",
+    soilDeep: "#382e3c",
+    flower: "#cdbfd4",
+    flowerCore: "#c58fa4",
+    spike: "#cf8aa4",
+    spikeInk: "#30263a",
+    pole: "#9a94aa",
+    pennant: "#d9b078",
+    pennantOn: "#5fa583",
+    flag: "#cf7c99",
+    flagHeart: "#efdfe8",
+    gift: "#d696b0",
+    giftRibbon: "#c95c7f",
+    ink: "#2b2436",
+    head: "#e9dfe6",
+    blush: "#d999ad",
+    dust: "#d9c8dd",
+    hillFar: "#6f6c92",
+    hillNear: "#544f76",
+    tree: "#4a4a6b",
+    treeTrunk: "#463a4c",
+    mote: "#cfc2dc"
+  };
 
   /* ----- Levels -------------------------------------------------------- */
 
@@ -232,6 +293,8 @@
   var spawnX = 0;
   var spawnY = 0;
   var checkpoint = null;
+  var giftX = -1;
+  var giftY = 0;
 
   var cameraX = 0;
   var state = "play";
@@ -242,6 +305,9 @@
   var jumpBuf = 0;
   var coyote = 0;
   var jumpCut = false;
+  var stepT = 0;
+  var hitStop = 0;
+  var shake = 0;
 
   var toastTimer = 0;
   var scareTimer = 0;
@@ -272,6 +338,7 @@
   var viewY = 0;
 
   var pal = PALETTES[0];
+  var basePal = PALETTES[0];
   var palFrom = PALETTES[0];
   var palTo = PALETTES[0];
   var palMix = 1;
@@ -300,6 +367,19 @@
 
   var clouds = [];
   var cloudsBuilt = false;
+  var cloudT = 0;
+  var sceneryBuilt = -1;
+  var hillsFar = [];
+  var hillsNear = [];
+  var trees = [];
+  var birds = [];
+  var motes = [];
+
+  /* The dread: 0 far from the gift, 1 at the box. */
+  var tension = 0;
+  var beatT = 0;
+  var heartClock = 0;
+  var musicDucked = 0;
 
   /* ----- Audio state --------------------------------------------------- */
 
@@ -313,6 +393,12 @@
   var musicNext = 0;
   var musicTimer = 0;
   var noiseCache = null;
+
+  var droneGain = null;
+  var windGain = null;
+  var droneLevel = 0;
+  var windLevel = 0;
+  var tensionNodes = [];
 
   var C5 = 523.25;
   var D5 = 587.33;
@@ -426,6 +512,16 @@
     return v;
   }
 
+  function clamp01(v) {
+    if (v < 0) return 0;
+    if (v > 1) return 1;
+    return v;
+  }
+
+  function smoothstep(k) {
+    return k * k * (3 - 2 * k);
+  }
+
   function line(x1, y1, x2, y2) {
     ctx.beginPath();
     ctx.moveTo(x1, y1);
@@ -435,6 +531,13 @@
 
   function hexToRgb(hex) {
     var h = String(hex).replace("#", "");
+    if (h.indexOf("rgb") === 0) {
+      var m = h.match(/[\d.]+/g);
+      if (m && m.length >= 3) {
+        return [parseInt(m[0], 10) || 0, parseInt(m[1], 10) || 0, parseInt(m[2], 10) || 0];
+      }
+      return [0, 0, 0];
+    }
     if (h.length === 3) {
       h = h.charAt(0) + h.charAt(0) + h.charAt(1) + h.charAt(1) + h.charAt(2) + h.charAt(2);
     }
@@ -470,17 +573,21 @@
   /* Each level arrives with its own mood; the colours morph over the wipe. */
   function applyLevelPalette(index) {
     var next = PALETTES[Math.max(0, Math.min(PALETTES.length - 1, index))];
-    if (pal === next) return;
+    tension = 0;
     palFrom = pal;
     palTo = next;
     palMix = 0;
-    pal = buildPalette(palFrom, palTo, 0);
+    basePal = buildPalette(palFrom, palTo, 0);
+    pal = basePal;
   }
 
   function updatePaletteMix(dt) {
-    if (palMix >= 1) return;
-    palMix = Math.min(1, palMix + dt / PALETTE_TIME);
-    pal = buildPalette(palFrom, palTo, palMix);
+    if (palMix < 1) {
+      palMix = Math.min(1, palMix + dt / PALETTE_TIME);
+      basePal = buildPalette(palFrom, palTo, palMix);
+    }
+    /* The last level drains toward the dread as he closes on the box. */
+    pal = tension > 0.002 ? buildPalette(basePal, DREAD, tension) : basePal;
   }
 
   /* ----- Overlay ------------------------------------------------------- */
@@ -614,6 +721,61 @@
     }
   }
 
+  /* ----- Scenery: built once per level from that level's seed ---------- */
+
+  function buildScenery(index) {
+    if (sceneryBuilt === index) return;
+    sceneryBuilt = index;
+
+    var rnd = mulberry32(9173 + index * 733);
+    hillsFar = [];
+    hillsNear = [];
+    trees = [];
+    birds = [];
+    motes = [];
+
+    var span = Math.max(3400, worldW * 0.6 + 1400);
+    var i;
+
+    for (i = 0; i < 9; i++) {
+      hillsFar.push({
+        x: (i / 8) * span + rnd() * 90 - 60,
+        r: 150 + rnd() * 190
+      });
+    }
+
+    for (i = 0; i < 7; i++) {
+      var r = 90 + rnd() * 120;
+      var hx = (i / 6) * span + rnd() * 80 - 40;
+      hillsNear.push({ x: hx, r: r });
+      if (rnd() < 0.75) {
+        trees.push({
+          x: hx + (rnd() - 0.5) * r * 1.1,
+          r: r,
+          h: 46 + rnd() * 34
+        });
+      }
+    }
+
+    for (i = 0; i < 4; i++) {
+      birds.push({
+        x: rnd() * 1600,
+        y: 60 + rnd() * 110,
+        ph: rnd() * Math.PI * 2,
+        sp: 12 + rnd() * 10
+      });
+    }
+
+    for (i = 0; i < 34; i++) {
+      motes.push({
+        x: rnd() * worldW,
+        y: 40 + rnd() * (LEVEL_H - 90),
+        s: 1 + rnd() * 1.6,
+        ph: rnd() * Math.PI * 2
+      });
+    }
+  }
+
   /* ----- Level loading ------------------------------------------------- */
 
   function loadLevel(index) {
@@ -645,6 +807,8 @@
 
     spawnX = T + T / 2;
     spawnY = 12 * T;
+    giftX = -1;
+    giftY = 0;
 
     for (var r = 0; r < ROWS; r++) {
       var row = def.rows[r].split("");
@@ -652,6 +816,10 @@
         if (row[c] === "P") {
           spawnX = c * T + T / 2;
           spawnY = (r + 1) * T;
+        }
+        if (row[c] === "F" && index === LEVELS.length - 1) {
+          giftX = c * T + T / 2;
+          giftY = (r + 1) * T;
         }
       }
       tiles.push(row);
@@ -666,11 +834,18 @@
     jumpBuf = 0;
     coyote = 0;
     jumpCut = false;
+    stepT = 0;
+    hitStop = 0;
+    shake = 0;
+    tension = 0;
+    beatT = 0;
+    heartClock = 0;
     keys.left = false;
     keys.right = false;
     keys.jumpHeld = false;
     resetButtons();
 
+    buildScenery(index);
     applyLevelPalette(index);
     updateView(false);
     resetPlayer(false);
@@ -696,7 +871,8 @@
     jumpBuf = 0;
     coyote = 0;
     jumpCut = false;
-    cameraX = clampCamera(x - viewW * 0.42);
+    stepT = 0;
+    cameraX = clampCamera(x - viewW * CAMERA_LEAD);
   }
 
   function clampCamera(x) {
@@ -787,6 +963,7 @@
     player.onGround = grounded();
   }
 
+
   /* ----- Update -------------------------------------------------------- */
 
   function updatePlayer(dt) {
@@ -838,16 +1015,48 @@
       player.squash = 0.6;
       sfxLand();
       dust(player.x, player.y, 0);
+      if (fallSpeed > 820) addShake(0.16);
     }
 
     if (player.squash > 0) player.squash = Math.max(0, player.squash - dt * 4.5);
     else if (player.squash < 0) player.squash = Math.min(0, player.squash + dt * 5);
   }
 
+  /* A quiet tick under the music while he runs. */
+  function updateFootsteps(dt) {
+    if (!player.onGround || Math.abs(player.vx) < 60) {
+      stepT = 0;
+      return;
+    }
+    stepT -= dt;
+    if (stepT > 0) return;
+    stepT = 0.26;
+    sfxStep();
+    if (Math.abs(player.vx) > 240) dust(player.x - player.face * 6, player.y, player.face);
+  }
+
+  /* The camera leads him a little and drifts to a stop instead of snapping. */
   function updateCamera() {
-    var target = clampCamera(player.x - viewW * 0.42);
+    var lead = CAMERA_LEAD + clampNum(player.vx / RUN_SPEED, -1, 1) * 0.04;
+    var target = clampCamera(player.x - viewW * lead);
     cameraX += (target - cameraX) * 0.12;
     cameraX = clampCamera(cameraX);
+  }
+
+  function addShake(v) {
+    if (v > shake) shake = v;
+  }
+
+  /* How close he is to the box: 0 out in the open, 1 at the prize. */
+  function updateTension() {
+    var target = 0;
+    if (level === LEVELS.length - 1 && giftX >= 0) {
+      var k = clamp01((giftX - TENSION_START - player.x) / -TENSION_START);
+      target = smoothstep(k);
+    }
+    if (target > tension) tension += (target - tension) * 0.06;
+    else tension += (target - tension) * 0.2;
+    if (target === 0 && tension < 0.002) tension = 0;
   }
 
   function checkMarkers() {
@@ -894,6 +1103,8 @@
     if (state !== "play") return;
     state = "dead";
     deadT = 0;
+    hitStop = HITSTOP;
+    addShake(0.13);
     poof(player.x, player.y - PH / 2);
     sfxDeath();
   }
@@ -911,7 +1122,7 @@
       startWipe();
       return;
     }
-    beginCutscene();
+    beginBeat();
   }
 
   /* ----- Particles ----------------------------------------------------- */
@@ -974,20 +1185,64 @@
     particles = out;
   }
 
+  /* ----- The beat: he touches the box and the world holds still --------- */
+
+  function beginBeat() {
+    if (state !== "play") return;
+    state = "beat";
+    beatT = 0;
+
+    keys.left = false;
+    keys.right = false;
+    keys.jumpHeld = false;
+    player.vx = 0;
+    player.vy = 0;
+    resetButtons();
+    if (touchEl) touchEl.classList.remove("maze-touch-on");
+    if (toastEl) toastEl.classList.remove("maze-toast-on");
+
+    addShake(0.24);
+    fadeOutMusic();
+    rampTensionAudio(0, 0.12);
+    heart(0.5, 0.9);
+    heart(0.86, 0.62);
+  }
+
+  function stepBeat(dt) {
+    beatT += dt;
+    addShake(0.07 + 0.16 * clamp01(beatT / BEAT_TIME));
+    if (beatT >= BEAT_TIME) beginCutscene();
+  }
+
   /* ----- Fixed step ---------------------------------------------------- */
 
   function step(dt) {
     time += dt;
     updateView(true);
-    updateParticles(dt);
-    updateMusicFade(dt);
     updatePaletteMix(dt);
+    updateMusicFade(dt);
+    updateTensionAudio(dt);
+
+    if (state !== "abyss" && state !== "abyssScare") {
+      if (shake > 0) {
+        shake -= shake * SHAKE_DECAY * dt;
+        if (shake < 0.002) shake = 0;
+      }
+    }
+
+    if (hitStop > 0) {
+      hitStop -= dt;
+      return;
+    }
+
+    updateParticles(dt);
 
     if (state === "dead") {
       deadT += dt;
       if (deadT >= 0.5) {
         state = "play";
         deadT = 0;
+        tension = 0;
         resetPlayer(true);
       }
       return;
@@ -1005,6 +1260,11 @@
         wipeT = 0;
         state = "play";
       }
+      return;
+    }
+
+    if (state === "beat") {
+      stepBeat(dt);
       return;
     }
 
@@ -1042,6 +1302,7 @@
       if (abyssK >= 1 && !abyssShaken) {
         abyssShaken = true;
         if (scareImg) scareImg.classList.add("maze-shake");
+        addShake(0.3);
       }
       if (abyssScareT * 1000 >= ABYSS_SCARE_MS) endAbyssScare();
       return;
@@ -1054,10 +1315,13 @@
 
     if (state !== "play") return;
 
+    updateFootsteps(dt);
+    updateTension();
     updateCamera();
     player.animT += dt;
     player.blink -= dt;
     if (player.blink < -0.12) player.blink = 2.4 + Math.random() * 1.2;
+    cloudT += dt * (1 - tension * 0.85);
 
     if (abyssLock && !keys.left) abyssLock = false;
 
@@ -1080,10 +1344,10 @@
       for (var i = 0; i < n; i++) {
         clouds.push({
           layer: layer,
-          x: rnd() * 2200,
-          y: 30 + rnd() * (layer === 0 ? 130 : 200),
-          s: (layer === 0 ? 0.65 : 1.05) * (0.75 + rnd() * 0.5),
-          speed: layer === 0 ? 5 : 11
+          x: rnd() * 2600,
+          y: 26 + rnd() * (layer === 0 ? 130 : 190),
+          s: (layer === 0 ? 0.6 : 1.0) * (0.75 + rnd() * 0.5),
+          speed: layer === 0 ? 4 : 9
         });
       }
     }
@@ -1115,17 +1379,32 @@
 
     if (!inCut || fadingIn) drawScene(dpr, viewScale, vw, vh, 0);
 
-    if (!inCut) return;
-
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (fadingIn) {
-      ctx.globalAlpha = Math.min(1, cutT / CUT_FADE);
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, vw, vh);
-      ctx.globalAlpha = 1;
-    } else {
-      drawComicPage(dpr, vw, vh);
+    if (inCut) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (fadingIn) {
+        ctx.globalAlpha = Math.min(1, cutT / CUT_FADE);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, vw, vh);
+        ctx.globalAlpha = 1;
+      } else {
+        drawComicPage(dpr, vw, vh);
+      }
+      return;
     }
+
+    if (time < IRIS_TIME && state === "play") drawIris(dpr, vw, vh);
+  }
+
+  /* The level opens out of the dark, once, when the game starts. */
+  function drawIris(dpr, vw, vh) {
+    var k = smoothstep(clamp01(time / IRIS_TIME));
+    var r = k * Math.sqrt(vw * vw + vh * vh) * 0.62;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.beginPath();
+    ctx.rect(0, 0, vw, vh);
+    ctx.arc(vw / 2, vh / 2, r, 0, Math.PI * 2, true);
+    ctx.fillStyle = "#1d1a26";
+    ctx.fill();
   }
 
   /* The world fills the screen: the whole level always fits, and a phone never
@@ -1146,6 +1425,15 @@
     }
   }
 
+  function shakeOffset() {
+    if (shake <= 0) return null;
+    var a = shake * 22;
+    return {
+      x: (Math.random() * 2 - 1) * a,
+      y: (Math.random() * 2 - 1) * a
+    };
+  }
+
   function drawScene(dpr, s, vw, vh, shiftX) {
     ctx.setTransform(dpr, 0, 0, dpr, dpr * shiftX, 0);
     var sky = ctx.createLinearGradient(0, 0, 0, vh);
@@ -1156,15 +1444,26 @@
 
     ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * shiftX, 0);
     drawSun();
+    drawBirds();
     drawClouds();
+    drawHillLayer(0);
+    drawHillLayer(1);
+
+    var off = shakeOffset();
+    var ox = off ? off.x : 0;
+    var oy = off ? off.y : 0;
 
     ctx.save();
-    ctx.translate(-Math.round(cameraX), -viewY);
+    ctx.translate(-Math.round(cameraX) + ox, -viewY + oy);
     drawSoilDepth();
+    drawLure();
     drawTiles();
+    drawMotes();
     drawParticles();
     drawPlayer();
     ctx.restore();
+
+    drawVignette(dpr, vw, vh);
 
     if (state === "abyss" || state === "abyssScare") {
       ctx.setTransform(dpr, 0, 0, dpr, dpr * shiftX, 0);
@@ -1178,11 +1477,9 @@
     var k = clamp01(wipeT / WIPE_TIME);
     var shift;
     if (k < 0.5) {
-      var a = k / 0.5;
-      shift = -(a * a * (3 - 2 * a)) * vw;
+      shift = -smoothstep(k / 0.5) * vw;
     } else {
-      var b = (k - 0.5) / 0.5;
-      shift = (1 - b * b * (3 - 2 * b)) * vw;
+      shift = (1 - smoothstep((k - 0.5) / 0.5)) * vw;
     }
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1260,9 +1557,21 @@
     ctx.globalAlpha = 1;
   }
 
+  /* The sun keeps its little face; it stops smiling as the dread sets in. */
   function drawSun() {
     var cx = viewW - 92;
     var cy = 78;
+
+    var halo = ctx.createRadialGradient(cx, cy, 18, cx, cy, 108);
+    halo.addColorStop(0, pal.sun);
+    halo.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.globalAlpha = 0.34 * (1 - tension * 0.7);
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 108, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
     ctx.fillStyle = pal.sun;
     ctx.beginPath();
     ctx.arc(cx, cy, 34, 0, Math.PI * 2);
@@ -1271,30 +1580,63 @@
     ctx.strokeStyle = pal.sunLine;
     ctx.lineWidth = 2.4;
     ctx.lineCap = "round";
+    ctx.globalAlpha = 1 - tension * 0.85;
     ctx.beginPath();
     ctx.arc(cx - 12, cy - 3, 6, Math.PI * 1.1, Math.PI * 1.9);
     ctx.stroke();
     ctx.beginPath();
     ctx.arc(cx + 12, cy - 3, 6, Math.PI * 1.1, Math.PI * 1.9);
     ctx.stroke();
+    ctx.globalAlpha = tension * 0.9;
+    ctx.fillStyle = pal.sunLine;
     ctx.beginPath();
-    ctx.arc(cx, cy + 3, 9, Math.PI * 0.18, Math.PI * 0.82);
+    ctx.arc(cx - 12, cy - 3, 2, 0, Math.PI * 2);
+    ctx.arc(cx + 12, cy - 3, 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    ctx.strokeStyle = pal.sunLine;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    var mouth = 3 + tension * 7;
+    ctx.moveTo(cx - 9, cy + 6);
+    ctx.quadraticCurveTo(cx, cy + mouth, cx + 9, cy + 6);
     ctx.stroke();
+  }
+
+  function drawBirds() {
+    ctx.strokeStyle = pal.sunLine;
+    ctx.lineWidth = 1.6;
+    ctx.lineCap = "round";
+    ctx.globalAlpha = 0.5 * (1 - tension * 0.4);
+    for (var i = 0; i < birds.length; i++) {
+      var b = birds[i];
+      var bx = b.x + time * b.sp;
+      var span = viewW + 240;
+      bx = ((bx % span) + span) % span - 120;
+      var by = b.y - tension * 46;
+      var flap = Math.sin(time * 3.4 + b.ph) * 3;
+      ctx.beginPath();
+      ctx.moveTo(bx - 5, by + flap);
+      ctx.quadraticCurveTo(bx, by - 3, bx + 5, by + flap);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
   }
 
   function drawClouds() {
     for (var i = 0; i < clouds.length; i++) {
       var c = clouds[i];
       var par = c.layer === 0 ? 0.15 : 0.3;
-      var span = viewW + 400;
-      var x = ((c.x - cameraX * par + time * c.speed) % span + span) % span - 200;
-      drawCloud(x, c.y, c.s);
+      var span = viewW + 460;
+      var x = (((c.x - cameraX * par + cloudT * c.speed) % span) + span) % span - 220;
+      drawCloud(x, c.y, c.s, c.layer === 0 ? 0.62 : 0.9);
     }
   }
 
-  function drawCloud(x, y, s) {
+  function drawCloud(x, y, s, a) {
     ctx.fillStyle = pal.cloud;
-    ctx.globalAlpha = 0.9;
+    ctx.globalAlpha = a;
     ctx.beginPath();
     ctx.arc(x, y, 22 * s, 0, Math.PI * 2);
     ctx.arc(x + 26 * s, y + 6 * s, 17 * s, 0, Math.PI * 2);
@@ -1302,6 +1644,101 @@
     ctx.arc(x + 6 * s, y - 12 * s, 15 * s, 0, Math.PI * 2);
     ctx.fill();
     ctx.globalAlpha = 1;
+  }
+
+  /* Rolling hills, two depths, each with its own parallax rate. */
+  function drawHillLayer(layer) {
+    var par = layer === 0 ? 0.28 : 0.52;
+    var list = layer === 0 ? hillsFar : hillsNear;
+    var base = layer === 0 ? LEVEL_H - 26 : LEVEL_H - 6;
+    var shift = -cameraX * par;
+
+    ctx.fillStyle = layer === 0 ? pal.hillFar : pal.hillNear;
+    for (var i = 0; i < list.length; i++) {
+      var h = list[i];
+      var hx = h.x + shift;
+      if (hx + h.r < -80 || hx - h.r > viewW + 80) continue;
+      ctx.beginPath();
+      ctx.moveTo(hx - h.r, base + 420);
+      ctx.arc(hx, base, h.r, Math.PI, 0);
+      ctx.lineTo(hx + h.r, base + 420);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    if (layer === 0) return;
+    ctx.strokeStyle = pal.treeTrunk;
+    ctx.lineCap = "round";
+    for (var j = 0; j < trees.length; j++) {
+      var t = trees[j];
+      var tx = t.x + shift;
+      if (tx < -80 || tx > viewW + 80) continue;
+      var top = base - t.h;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(tx, base);
+      ctx.lineTo(tx, top);
+      ctx.stroke();
+      ctx.fillStyle = pal.tree;
+      ctx.beginPath();
+      ctx.arc(tx, top - 4, 13, 0, Math.PI * 2);
+      ctx.arc(tx - 10, top + 3, 10, 0, Math.PI * 2);
+      ctx.arc(tx + 10, top + 3, 10, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  /* Light spills out of the last level's box once he is close enough. */
+  function drawLure() {
+    if (level !== LEVELS.length - 1 || giftX < 0 || tension < 0.08) return;
+    var a = (tension - 0.08) / 0.92;
+    var top = giftY - 190;
+    var g = ctx.createLinearGradient(giftX, top, giftX, giftY - 10);
+    g.addColorStop(0, "rgba(255, 249, 214, 0)");
+    g.addColorStop(1, "rgba(255, 249, 214, 0.30)");
+    ctx.globalAlpha = Math.min(1, a * 1.2);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(giftX - 7, giftY - 6);
+    ctx.lineTo(giftX - 42, top);
+    ctx.lineTo(giftX + 42, top);
+    ctx.lineTo(giftX + 7, giftY - 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  function drawMotes() {
+    ctx.fillStyle = pal.mote;
+    for (var i = 0; i < motes.length; i++) {
+      var m = motes[i];
+      var x = m.x + Math.sin(time * 0.6 + m.ph) * 16;
+      if (x < cameraX - 30 || x > cameraX + viewW + 30) continue;
+      var y = m.y + Math.cos(time * 0.45 + m.ph * 1.7) * 12;
+      ctx.globalAlpha = (0.16 + 0.34 * (0.5 + 0.5 * Math.sin(time * 1.3 + m.ph))) * (1 - tension * 0.65);
+      ctx.beginPath();
+      ctx.arc(x, y, m.s, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawVignette(dpr, vw, vh) {
+    var strength = 0.08 + tension * 0.46;
+    if (strength <= 0.01) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    var g = ctx.createRadialGradient(
+      vw / 2,
+      vh / 2,
+      Math.min(vw, vh) * 0.32,
+      vw / 2,
+      vh / 2,
+      Math.max(vw, vh) * 0.78
+    );
+    g.addColorStop(0, "rgba(28, 22, 36, 0)");
+    g.addColorStop(1, "rgba(28, 22, 36, " + strength.toFixed(3) + ")");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, vw, vh);
   }
 
   function drawTiles() {
@@ -1338,6 +1775,7 @@
     var x = c * T;
     var y = r * T;
     var exposed = !solidAt(c, r - 1);
+    var deep = solidAt(c, r + 1);
     var h = hash2(c, r);
 
     ctx.fillStyle = pal.dirt;
@@ -1347,6 +1785,11 @@
     ctx.fillRect(x + 5 + (h % 9), y + 22 + (h % 8), 4, 4);
     ctx.fillRect(x + 20 + ((h >>> 6) % 10), y + 30 + ((h >>> 3) % 6), 3, 3);
 
+    if (!deep) {
+      ctx.fillStyle = "rgba(0, 0, 0, 0.10)";
+      ctx.fillRect(x, y + T - 7, T, 7);
+    }
+
     if (exposed) {
       ctx.fillStyle = pal.grass;
       roundedTop(x, y, T, 14, 6);
@@ -1354,6 +1797,30 @@
       ctx.fillStyle = pal.grassLip;
       roundedTop(x, y, T, 7, 5);
       ctx.fill();
+
+      ctx.fillStyle = pal.grass;
+      var b0 = (h >>> 2) % 9;
+      var b1 = 18 + ((h >>> 7) % 12);
+      var b2 = 30 + ((h >>> 11) % 8);
+      ctx.beginPath();
+      ctx.moveTo(x + b0, y + 1);
+      ctx.lineTo(x + b0 + 1.6, y - 4);
+      ctx.lineTo(x + b0 + 3.2, y + 1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(x + b1, y + 1);
+      ctx.lineTo(x + b1 + 1.6, y - 5);
+      ctx.lineTo(x + b1 + 3.2, y + 1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(x + b2, y + 1);
+      ctx.lineTo(x + b2 + 1.4, y - 3.5);
+      ctx.lineTo(x + b2 + 2.8, y + 1);
+      ctx.closePath();
+      ctx.fill();
+
       if (h % 6 === 0) drawFlower(x + 9 + (h % 20), y);
     } else {
       ctx.fillStyle = pal.grass;
@@ -1383,6 +1850,13 @@
     var base = y + T;
     var half = 15;
     var height = 26;
+
+    ctx.globalAlpha = 0.12;
+    ctx.fillStyle = pal.spikeInk;
+    ctx.beginPath();
+    ctx.ellipse(cx, base - 1, half * 0.9, 3.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
 
     ctx.fillStyle = pal.spike;
     ctx.beginPath();
@@ -1431,6 +1905,15 @@
     ctx.closePath();
     ctx.fill();
 
+    if (active) {
+      ctx.globalAlpha = 0.28;
+      ctx.fillStyle = pal.pennantOn;
+      ctx.beginPath();
+      ctx.arc(0, -22, 20, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
     ctx.restore();
   }
 
@@ -1466,24 +1949,31 @@
   function drawGift(c, r) {
     var cx = c * T + T / 2;
     var base = (r + 1) * T;
-    var bob = Math.sin(time * 2) * 2;
-    var top = base - 26 + bob;
-    var left = cx - 15;
+    var jitter = 0;
+    if (level === LEVELS.length - 1) {
+      jitter = tension * 1.5 + (state === "beat" ? 3.2 * (1 - beatT / BEAT_TIME) : 0);
+    }
+    var jx = jitter > 0 ? (Math.random() * 2 - 1) * jitter : 0;
+    var jy = jitter > 0 ? (Math.random() * 2 - 1) * jitter : 0;
+
+    var bob = Math.sin(time * 2) * 2 * (1 - tension * 0.8);
+    var top = base - 26 + bob + jy;
+    var left = cx - 15 + jx;
 
     ctx.fillStyle = pal.gift;
     ctx.fillRect(left, top, 30, 26);
 
     ctx.fillStyle = pal.giftRibbon;
-    ctx.fillRect(cx - 3, top, 6, 26);
+    ctx.fillRect(cx - 3 + jx, top, 6, 26);
     ctx.fillRect(left, top + 9, 30, 4);
 
     ctx.beginPath();
-    ctx.arc(cx - 5, top - 3, 4, 0, Math.PI * 2);
-    ctx.arc(cx + 5, top - 3, 4, 0, Math.PI * 2);
+    ctx.arc(cx - 5 + jx, top - 3, 4, 0, Math.PI * 2);
+    ctx.arc(cx + 5 + jx, top - 3, 4, 0, Math.PI * 2);
     ctx.fill();
 
     var twinkle = Math.sin(time * 3.2);
-    if (twinkle > 0.55) {
+    if (twinkle > 0.55 && tension < 0.5) {
       var a = (twinkle - 0.55) / 0.45;
       ctx.globalAlpha = a;
       ctx.fillStyle = pal.flagHeart;
@@ -1498,15 +1988,44 @@
     }
   }
 
+  /* A soft shadow under him, so he sits on the ground rather than floats. */
+  function drawShadow() {
+    if (state === "abyss" || state === "abyssScare") return;
+    var c = Math.floor(player.x / T);
+    var r = Math.floor(player.y / T);
+    var gy = -1;
+    for (var i = 0; i < 6; i++) {
+      if (solidAt(c, r + i)) {
+        gy = (r + i) * T;
+        break;
+      }
+    }
+    if (gy < 0) return;
+    var lift = clamp01((gy - player.y) / 160);
+    var w = 13 - lift * 6;
+    ctx.globalAlpha = (0.22 - lift * 0.16) * (1 - tension * 0.3);
+    ctx.fillStyle = "#2b2436";
+    ctx.beginPath();
+    ctx.ellipse(player.x, gy - 1, w, 3.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
   function drawPlayer() {
+    drawShadow();
+
     var run = player.onGround && Math.abs(player.vx) > 25;
     var air = !player.onGround;
     var sy = 1 + player.squash * 0.18;
     var sx = 1 - player.squash * 0.12;
     var bob = !run && !air ? Math.sin(time * 2) * 1.2 : 0;
+    var tremble = tension * 0.7;
+    var tx = tremble > 0 ? (Math.random() * 2 - 1) * tremble : 0;
+    var lean = run ? clampNum(player.vx / RUN_SPEED, -1, 1) * 0.1 : 0;
 
     ctx.save();
-    ctx.translate(player.x, player.y + bob);
+    ctx.translate(player.x + tx, player.y + bob);
+    ctx.rotate(lean);
     ctx.scale(player.face * sx, sy);
 
     ctx.strokeStyle = pal.ink;
@@ -1571,9 +2090,13 @@
 
       ctx.strokeStyle = pal.ink;
       ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.arc(0, -23.5, 3, Math.PI * 0.2, Math.PI * 0.8);
-      ctx.stroke();
+      if (tension > 0.5) {
+        line(-2.5, -23, 2.5, -23);
+      } else {
+        ctx.beginPath();
+        ctx.arc(0, -23.5, 3, Math.PI * 0.2, Math.PI * 0.8);
+        ctx.stroke();
+      }
 
       ctx.fillStyle = pal.blush;
       ctx.globalAlpha = 0.9;
@@ -1626,6 +2149,7 @@
     if (state !== "scare") render();
   }
 
+
   /* ----- Open / close -------------------------------------------------- */
 
   function openGame() {
@@ -1639,6 +2163,8 @@
     lastTime = 0;
     acc = 0;
     time = 0;
+    cloudT = 0;
+    heartClock = 0;
 
     overlay.style.display = "block";
     overlay.classList.remove("maze-scare-on");
@@ -1669,6 +2195,11 @@
     isOpen = false;
     paused = false;
     state = "play";
+    tension = 0;
+    shake = 0;
+    hitStop = 0;
+    beatT = 0;
+    musicDucked = 0;
 
     if (rafId) {
       window.cancelAnimationFrame(rafId);
@@ -1681,6 +2212,7 @@
     if (toastEl) toastEl.classList.remove("maze-toast-on");
 
     stopAllMusic();
+    stopTensionAudio();
     stopScream();
 
     document.documentElement.classList.remove("maze-active");
@@ -1797,7 +2329,7 @@
         if (p && typeof p.catch === "function") p.catch(function () {});
       } catch (e) {}
     }
-    if (state !== "cutscene") resumePlayMusic();
+    if (state !== "cutscene" && state !== "beat" && state !== "launch") resumePlayMusic();
   }
 
   /* ----- Keyboard and touch -------------------------------------------- */
@@ -1887,6 +2419,14 @@
         code === "Enter" ||
         key === "Enter"
       ) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      return;
+    }
+
+    if (state === "beat") {
+      if (isJumpKey(code, key) || isLeftKey(code, key) || isRightKey(code, key)) {
         e.preventDefault();
         e.stopPropagation();
       }
@@ -2149,6 +2689,10 @@
     sfxNoise("lowpass", 300, 300, 0, 0.06, 0.08);
   }
 
+  function sfxStep() {
+    sfxNoise("bandpass", 620, 420, 0.9, 0.05, 0.035);
+  }
+
   function sfxDeath() {
     sfxNoise("bandpass", 900, 300, 1.2, 0.25, 0.12);
   }
@@ -2163,6 +2707,158 @@
     sfxTone("triangle", E5, E5, 0.3, 0.15, 0.117);
     sfxTone("triangle", G5, G5, 0.3, 0.15, 0.233);
     sfxTone("triangle", C6, C6, 0.32, 0.15, 0.35);
+  }
+
+  /* ----- The dread: a low drone, a thin wind, and his heart ------------ */
+
+  function ensureTensionAudio() {
+    var ac = ensureAudio();
+    if (!ac || droneGain) return;
+    try {
+      var sum = ac.createGain();
+      sum.gain.value = 1;
+      sum.connect(ac.destination);
+
+      var lp = ac.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.value = 380;
+      lp.connect(sum);
+
+      droneGain = ac.createGain();
+      droneGain.gain.value = 0;
+      droneGain.connect(lp);
+
+      var a = ac.createOscillator();
+      a.type = "sine";
+      a.frequency.value = 55;
+      var b = ac.createOscillator();
+      b.type = "sine";
+      b.frequency.value = 55.7;
+      a.connect(droneGain);
+      b.connect(droneGain);
+      a.start();
+      b.start();
+
+      windGain = ac.createGain();
+      windGain.gain.value = 0;
+      var windFilter = ac.createBiquadFilter();
+      windFilter.type = "bandpass";
+      windFilter.frequency.value = 540;
+      windFilter.Q.value = 0.6;
+
+      var windSrc = ac.createBufferSource();
+      windSrc.buffer = noiseBuffer(ac);
+      windSrc.loop = true;
+      windSrc.connect(windFilter);
+      windFilter.connect(windGain);
+      windGain.connect(ac.destination);
+      windSrc.start();
+
+      tensionNodes.push(a, b, droneGain, lp, sum, windSrc, windFilter, windGain);
+    } catch (e) {
+      droneGain = null;
+      windGain = null;
+    }
+  }
+
+  function heart(level01, gain) {
+    var ac = audioCtx;
+    if (!ac) return;
+    var at = ac.currentTime + 0.02;
+    var amp = gain * (0.4 + 0.6 * clamp01(level01));
+    var o = ac.createOscillator();
+    o.type = "sine";
+    o.frequency.setValueAtTime(66, at);
+    o.frequency.exponentialRampToValueAtTime(34, at + 0.18);
+    var g = ac.createGain();
+    g.gain.setValueAtTime(0.0001, at);
+    g.gain.linearRampToValueAtTime(amp, at + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + 0.26);
+    o.connect(g);
+    g.connect(ac.destination);
+    o.start(at);
+    o.stop(at + 0.3);
+  }
+
+  function rampTensionAudio(target, tc) {
+    var ac = audioCtx;
+    if (!ac) return;
+    var t = ac.currentTime;
+    if (droneGain) {
+      try {
+        droneGain.gain.cancelScheduledValues(t);
+        droneGain.gain.setTargetAtTime(target * 0.5, t, tc);
+      } catch (e) {}
+    }
+    if (windGain) {
+      try {
+        windGain.gain.cancelScheduledValues(t);
+        windGain.gain.setTargetAtTime(target * 0.4, t, tc);
+      } catch (e) {}
+    }
+    droneLevel = target * 0.5;
+    windLevel = target * 0.4;
+  }
+
+  function stopTensionAudio() {
+    rampTensionAudio(0, 0.05);
+    for (var i = 0; i < tensionNodes.length; i++) {
+      var n = tensionNodes[i];
+      try {
+        if (n && typeof n.stop === "function") n.stop(0);
+      } catch (e) {}
+      try {
+        if (n && typeof n.disconnect === "function") n.disconnect();
+      } catch (e) {}
+    }
+    tensionNodes = [];
+    droneGain = null;
+    windGain = null;
+    droneLevel = 0;
+    windLevel = 0;
+  }
+
+  /* The music steps back as the dread rises, the heart takes its place. */
+  function updateTensionAudio(dt) {
+    var target = state === "play" ? tension : 0;
+
+    if (target > 0.01 && !droneGain) ensureTensionAudio();
+    if (droneGain) {
+      droneLevel += (target * 0.5 - droneLevel) * Math.min(1, dt * 4);
+      try {
+        droneGain.gain.value = droneLevel;
+      } catch (e) {}
+    }
+    if (windGain) {
+      windLevel += (target * 0.4 - windLevel) * Math.min(1, dt * 4);
+      try {
+        windGain.gain.value = windLevel;
+      } catch (e) {}
+    }
+
+    if (musicMode === "track" && sceneEl && musicFadeT < 0) {
+      if (target > 0.02) {
+        try {
+          sceneEl.volume = MUSIC_LEVEL * (1 - 0.62 * target);
+        } catch (e) {}
+        musicDucked = 1;
+      } else if (musicDucked) {
+        try {
+          sceneEl.volume = MUSIC_LEVEL;
+        } catch (e) {}
+        musicDucked = 0;
+      }
+    }
+
+    if (target > 0.15) {
+      heartClock -= dt;
+      if (heartClock <= 0) {
+        heartClock = 1.15 - 0.65 * target;
+        heart(target, 0.5);
+      }
+    } else {
+      heartClock = 0;
+    }
   }
 
   /* ----- The scare ----------------------------------------------------- */
@@ -2528,22 +3224,18 @@
     abyssT = 0;
     abyssScareT = 0;
     abyssShaken = false;
+    tension = 0;
+    shake = 0;
     resetPlayer(false);
-    cameraX = clampCamera(player.x - viewW * 0.42);
+    cameraX = clampCamera(player.x - viewW * CAMERA_LEAD);
     viewY = (LEVEL_H - viewH) / 2;
     state = "play";
   }
 
   /* ----- The cut scene: white fade, comic page, then the flying face ---- */
 
-  function clamp01(v) {
-    if (v < 0) return 0;
-    if (v > 1) return 1;
-    return v;
-  }
-
   function beginCutscene() {
-    if (state !== "play") return;
+    if (state !== "play" && state !== "beat") return;
     state = "cutscene";
     cutT = 0;
     cutReady = false;
@@ -2565,12 +3257,14 @@
     /* Reaching the prize takes the music away: silence under the panel, so the
        scream is the only thing left to hear. */
     fadeOutMusic();
+    rampTensionAudio(0, 0.08);
   }
 
   /* Music runs from the moment the game opens, through every level. Reaching
      the prize fades it to silence, so the scream is the only thing left. */
   function startPlayMusic() {
     musicFadeT = -1;
+    musicDucked = 0;
     if (sceneEl && !sceneFailed) {
       try {
         sceneEl.muted = false;
@@ -2685,6 +3379,7 @@
     launchT = 0;
 
     stopAllMusic();
+    stopTensionAudio();
     if (overlay) {
       overlay.classList.remove("maze-cut-on");
       overlay.classList.add("maze-scare-on");
@@ -2994,7 +3689,7 @@
     drawComicBox(boxX, groundY, boxH, 0, t);
 
     var walk = clamp01(t / CUT_PANEL2);
-    var eased = walk * walk * (3 - 2 * walk);
+    var eased = smoothstep(walk);
     var guyH = r.h * 0.34;
     var guyX = r.x + r.w * (0.2 + 0.36 * eased);
 
