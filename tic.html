@@ -293,6 +293,11 @@
       outline-offset: -3px;
     }
 
+    /* A square clicked with the mouse keeps no ring; keyboard focus still shows */
+    #game-board.is-pointer .cell:focus-visible {
+      outline: none;
+    }
+
     .cell.is-win {
       box-shadow:
         inset 0 0 0 2px #ffd66e,
@@ -532,8 +537,11 @@
       right: calc(72px + 10px);
       bottom: 6px;
       padding: 5px 10px;
-      max-width: 200px;
-      white-space: nowrap;
+      width: max-content;
+      max-width: min(62vw, 240px);
+      white-space: normal;
+      line-height: 1.35;
+      text-align: left;
       opacity: 0;
       pointer-events: none;
       transition: opacity 0.22s ease, transform 0.22s ease;
@@ -1154,17 +1162,56 @@
         }, 1100);
       }
 
+      /* ----- What Clouty says -------------------------------------------- */
+      const LINES = {
+        play: ["Ok nice", "terrible move", "ok ok", "dope", "swag", "ur cooked"],
+        win: ["gottem", "GG", "GGEZ", "nice try bro", "play again?"],
+        lose: ["kms."],
+        draw: ["Lowkey there's a 89.6% chance that this would happen, try again?, come on bro."]
+      };
+
+      let bubbleTimer = 0;
+
+      function pickLine(list) {
+        return list[Math.floor(Math.random() * list.length)];
+      }
+
+      function say(text, ms) {
+        const bubble = document.getElementById("speech-bubble");
+        if (!bubble) return;
+        bubble.textContent = text;
+        bubble.classList.add("show");
+        if (bubbleTimer) window.clearTimeout(bubbleTimer);
+        bubbleTimer = window.setTimeout(function () {
+          bubbleTimer = 0;
+          bubble.classList.remove("show");
+        }, ms || 2600);
+      }
+
+      function hushBubble() {
+        const bubble = document.getElementById("speech-bubble");
+        if (bubbleTimer) {
+          window.clearTimeout(bubbleTimer);
+          bubbleTimer = 0;
+        }
+        if (bubble) bubble.classList.remove("show");
+      }
+
       function updateAvatar() {
         const bubble = document.getElementById("speech-bubble");
         const circle = document.getElementById("avatar-circle");
         if (!bubble || !circle) return;
         if (state.isThinking) {
+          if (bubbleTimer) {
+            window.clearTimeout(bubbleTimer);
+            bubbleTimer = 0;
+          }
           bubble.classList.add("show");
           circle.classList.add("thinking");
           bubble.textContent = "Thinking…";
         } else {
-          bubble.classList.remove("show");
           circle.classList.remove("thinking");
+          if (!bubbleTimer) bubble.classList.remove("show");
         }
       }
 
@@ -1179,11 +1226,14 @@
           updateBoard();
           if (line.winner === "X") {
             sfxWin();
+            say(pickLine(LINES.lose), 4200);
           } else if (line.winner === "O") {
             sfxLose();
+            say(pickLine(LINES.win), 4200);
           } else {
             sfxDraw();
             restartAnimation(boardEl, "is-shrug");
+            say(pickLine(LINES.draw), 5600);
           }
           return;
         }
@@ -1246,6 +1296,7 @@
           sfxPlace();
           state.isXNext = true;
           settle();
+          if (!state.winner) say(pickLine(LINES.play));
         }, delay);
       }
 
@@ -1332,6 +1383,7 @@
           state.flashTimer = 0;
         }
         if (statusEl) statusEl.classList.remove("is-flash");
+        hushBubble();
 
         buildBoard();
         boardEl.classList.remove("is-shrug");
@@ -1365,6 +1417,20 @@
 
         const reset = document.getElementById("btn-reset-game");
         if (reset) reset.addEventListener("click", initGame);
+
+        /* Mouse play keeps no focus ring; the keyboard brings it back. */
+        let lastKey = false;
+        boardEl.addEventListener("keydown", function () {
+          lastKey = true;
+          boardEl.classList.remove("is-pointer");
+        }, true);
+        boardEl.addEventListener("pointerdown", function () {
+          lastKey = false;
+          boardEl.classList.add("is-pointer");
+        }, true);
+        boardEl.addEventListener("click", function () {
+          if (!lastKey) boardEl.classList.add("is-pointer");
+        }, true);
 
         const mute = document.getElementById("btn-mute");
         if (mute) {
